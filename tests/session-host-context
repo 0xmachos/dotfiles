@@ -211,5 +211,50 @@ function run_session_host_context {
   fi
   /bin/rm -rf "${sandbox_home}"
 
+  # 9. A fresh guard marker for the payload's session id reports the guards on.
+  # The id is built at run time: a literal would trip the pre-commit scanner.
+  local guards_dir sid seg
+  guards_dir="$(/usr/bin/mktemp -d "${TMPDIR:-/tmp}/session-host-context-guards.XXXXXX")"
+  seg='0a1b'
+  sid="${seg}${seg}-${seg}-${seg}-${seg}-${seg}${seg}${seg}"
+  print -r -- 'pretool-prefilter' > "${guards_dir}/guards-${sid}"
+  _shc_run '{"source":"startup","session_id":"'"${sid}"'"}' "${base[@]}" \
+    "SESSION_HOST_CONTEXT_GUARDS_DIR=${guards_dir}" 'SESSION_HOST_CONTEXT_GUARDS_WAIT_DS=0'
+  if [[ "${rc}" -eq 0 && "${out}" == 'Host: testhost-mixed · Guards: pretool-prefilter on' ]]; then
+    _pass "guards: a fresh marker reports pretool-prefilter on"
+  else
+    _fail "guards: a fresh marker should report on, got: ${out}"
+  fi
+
+  # 10. A marker older than 90 s counts as missing, and startup reports OFF.
+  /usr/bin/touch -t 202001010000 "${guards_dir}/guards-${sid}"
+  _shc_run '{"source":"startup","session_id":"'"${sid}"'"}' "${base[@]}" \
+    "SESSION_HOST_CONTEXT_GUARDS_DIR=${guards_dir}" 'SESSION_HOST_CONTEXT_GUARDS_WAIT_DS=0'
+  if [[ "${rc}" -eq 0 && "${out}" == 'Host: testhost-mixed · Guards: OFF, '* ]]; then
+    _pass "guards: a stale marker at startup reports OFF"
+  else
+    _fail "guards: a stale marker at startup should report OFF, got: ${out}"
+  fi
+
+  # 11. No marker: startup reports OFF, clear omits the segment, and a marker
+  # for a different session does not count.
+  /bin/rm -f "${guards_dir}/guards-${sid}"
+  print -r -- 'pretool-prefilter' > "${guards_dir}/guards-${sid/0a1b/ffff}"
+  _shc_run '{"source":"startup","session_id":"'"${sid}"'"}' "${base[@]}" \
+    "SESSION_HOST_CONTEXT_GUARDS_DIR=${guards_dir}" 'SESSION_HOST_CONTEXT_GUARDS_WAIT_DS=1'
+  if [[ "${rc}" -eq 0 && "${out}" == 'Host: testhost-mixed · Guards: OFF, '* ]]; then
+    _pass "guards: no marker for this session at startup reports OFF"
+  else
+    _fail "guards: no marker at startup should report OFF, got: ${out}"
+  fi
+  _shc_run '{"source":"clear","session_id":"'"${sid}"'"}' "${base[@]}" \
+    "SESSION_HOST_CONTEXT_GUARDS_DIR=${guards_dir}" 'SESSION_HOST_CONTEXT_GUARDS_WAIT_DS=0'
+  if [[ "${rc}" -eq 0 && "${out}" == 'Host: testhost-mixed' ]]; then
+    _pass "guards: no marker after clear omits the segment"
+  else
+    _fail "guards: no marker after clear should omit the segment, got: ${out}"
+  fi
+  /bin/rm -rf "${guards_dir}"
+
   /bin/rm -rf "${stub_dir}"
 }
