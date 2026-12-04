@@ -194,17 +194,18 @@ rex.action{
 
 rex.bind("cmd+shift+j", "next_agent")
 
--- The remote Rex host, through the socket of the rex-remote-bridge LaunchAgent
--- (bin/rex-remote-bridge, 2026-10-30). A config host stays on this machine:
--- `rex hosts add` and `rex hosts edit` refuse a local socket path for the
--- shared home list, because other machines cannot reach it. The label comes
--- from the first line of the optional `label` file beside ssh-host (the host
--- name stays out of this tracked file, as the SSH alias does), else "remote".
--- Declared only where the bridge is set up (ssh-host exists): this file also
--- deploys to the remote Rex host itself, which has no bridge.
--- The endpoint is a percent-encoded unix:// URL: the Mac app cannot connect
--- to a bare socket path that contains a space (Preview 1696).
-local bridge_dir = os.getenv("HOME") .. "/Library/Application Support/rex-remote-bridge"
+-- The remote Rex host, over Rex's own ssh:// host mode. Rex runs the system
+-- ssh with the alias and forwards one Unix socket to the remote server's
+-- socket. The SSH alias comes from the first line of the hand-made file
+-- ~/Library/Application Support/rex-remote-host/ssh-host, and the label from
+-- the first line of the optional `label` file beside it, else "remote" (the
+-- alias and the host name stay out of this tracked file). Declared only where
+-- ssh-host exists: this file also deploys to the remote Rex host itself,
+-- which has no such file.
+-- The CLI uses this host. The Mac app ignores rex.host hosts (Rex feedback
+-- 1568288235757637672): it needs the same ssh:// address in Settings ->
+-- Remote Hosts.
+local remote_host_dir = os.getenv("HOME") .. "/Library/Application Support/rex-remote-host"
 local function first_line(path)
   local f = io.open(path, "r")
   if not f then return nil end
@@ -212,12 +213,15 @@ local function first_line(path)
   f:close()
   return line and line:match("^%s*(.-)%s*$") or nil
 end
-if first_line(bridge_dir .. "/ssh-host") then
-  local remote_label = first_line(bridge_dir .. "/label")
+local ssh_alias = first_line(remote_host_dir .. "/ssh-host")
+-- One word of letters, digits, dot, hyphen and underscore that starts with a
+-- letter or digit (no ssh option injection): anything else declares no host.
+if ssh_alias and ssh_alias:match("^%w[%w._-]*$") then
+  local remote_label = first_line(remote_host_dir .. "/label")
   if remote_label == nil or remote_label == "" then remote_label = "remote" end
   rex.host{
     label = remote_label,
-    endpoint = "unix://" .. (bridge_dir:gsub(" ", "%%20")) .. "/rex.sock",
+    endpoint = "ssh://" .. ssh_alias,
     icon = "globe",
   }
 end

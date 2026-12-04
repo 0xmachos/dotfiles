@@ -31,8 +31,8 @@ Each item is an invariant. A change that breaks one is a finding.
   Flag a change that turns any of these back into a symlink: launchd plists (the
   login scan skips symlinks); `jump-system` and `jump-user` (root must not
   execute through a user-writable path; a Documents-folder permission limit);
-  the launchd-invoked `scratch-sweep`, `rex-watch`, `rex-remote-bridge` and
-  `tailscale-watch`; `.config/1Password/ssh/agent.toml` (the app does not follow
+  the launchd-invoked `scratch-sweep`, `rex-watch` and `tailscale-watch`;
+  `.config/1Password/ssh/agent.toml` (the app does not follow
   symlinks). Flag a
   new `bin/` tool, plist or top-level file that nothing deploys: `tests/linkage`
   expects an owner for each.

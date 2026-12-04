@@ -15,7 +15,7 @@
 # and hostb-rex with no hostb-claude (PASS).
 #
 # Covers, one input each: the exact deny reason and twin for each alias kind
-# (plain, tail- derived, -herdr, -rex); the Rex bridge shared login socket; a
+# (plain, tail- derived, -herdr, -rex); a
 # ProxyJump hop; a wrapper, a shell -c string and a sibling tool across several
 # segments; the PASS guard (no twin, -claude alias, raw IP); the segment cap;
 # the Include file cap and an Include cycle; no bypass through SSH_REDIRECT_SKIP
@@ -126,8 +126,6 @@ function run_ssh_redirect {
     "hosta-herdr is Herdr.app's SSH alias: use hosta-claude instead."
   _ssh_redirect_one DENY 'ssh -T hosta-rex' 'a -rex app alias beside a -claude twin' \
     "hosta-rex is Rex's SSH alias: use hosta-claude instead."
-  _ssh_redirect_one DENY 'ssh -Smux-hosta-rex anyword' "the Rex bridge's shared login socket" \
-    "That control socket is the Rex bridge's shared SSH login: use the host's -claude alias instead."
   _ssh_redirect_one DENY 'ssh -J hosta hostb-claude' 'a ProxyJump hop to a human alias'
 
   # A wrapper, a shell -c string and scp, behind several segments, one input
