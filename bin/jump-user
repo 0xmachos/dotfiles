@@ -87,6 +87,38 @@ function run_brew_upgrade {
   run_and_log "brew upgrade" brew_upgrade_selected "${brew_binary}"
 }
 
+# A Secretive cask upgrade replaces Secretive.app but quits only the host app.
+# The SecretAgent login item keeps running from the deleted bundle, and every
+# agent request then hangs with no error. The app restarts the agent only when
+# it becomes active, and macOS keeps a relaunched app in the background.
+#
+# Restart the agent when its running executable (lsof inode) is not the file
+# now at the bundle path. Not running, or no Secretive: nothing to do.
+# Fixture arguments: $1 executable path, $2 running inode, $3 launchctl
+# command. main passes none.
+function restart_stale_secretagent {
+  local exe="${1:-/Applications/Secretive.app/Contents/Library/LoginItems/SecretAgent.app/Contents/MacOS/SecretAgent}"
+  local running="${2:-}" launchctl_cmd="${3:-/bin/launchctl}"
+  local pid line last_inode="" disk
+  [[ -f "${exe}" ]] || return 0
+  if [[ -z "${running}" ]]; then
+    pid="$(/usr/bin/pgrep -x com.maxgoedjen.Secretive.SecretAgent)" || return 0
+    pid="${pid%%$'\n'*}"
+    # -F: one field per line. Each file gives f, i, n lines in that order.
+    while IFS= read -r line; do
+      case "${line}" in
+        i*) last_inode="${line#i}" ;;
+        n*) if [[ "${line#n}" == "${exe}" ]]; then running="${last_inode}"; break; fi ;;
+      esac
+    done <<< "$(/usr/sbin/lsof -a -p "${pid}" -d txt -Fin 2>/dev/null)"
+    [[ -n "${running}" ]] || return 0
+  fi
+  disk="$(/usr/bin/stat -f '%i' "${exe}")" || return 0
+  [[ "${running}" == "${disk}" ]] && return 0
+  run_and_log "restart SecretAgent left running from a replaced Secretive.app" \
+    "${launchctl_cmd}" kickstart -k "gui/${UID}/com.maxgoedjen.Secretive.SecretAgent"
+}
+
 function check_internet_connection {
   local -a domains=("captive.apple.com" "google.com" "flightywifi.com")
   local domain reachability
@@ -134,6 +166,7 @@ function main {
   local rc=0
   run_and_log "brew update"     "${BREW_BINARY}" update     || rc=1
   run_brew_upgrade "${BREW_BINARY}"                         || rc=1
+  restart_stale_secretagent                                 || rc=1
   run_and_log "brew cleanup"    "${BREW_BINARY}" cleanup    || rc=1
   run_and_log "brew autoremove" "${BREW_BINARY}" autoremove || rc=1
   # brew doctor exits non-zero on benign warnings: logged, not folded into rc.

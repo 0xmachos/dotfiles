@@ -133,6 +133,37 @@ MOCK
     _fail "jump-user: unwritable log: rc '${rc}', or the failed write was silent"
   fi
   zf_chmod 644 "${locked}"
+
+  # 3b. restart_stale_secretagent kicks the agent only when its running inode
+  #     differs from the file at the bundle path (2026-12-04 hang). Fixture
+  #     executable, inode and launchctl; logger and LOG_FILE are shadowed.
+  local exe="${fixture}/SecretAgent" kick="${fixture}/kick.txt" disk_inode out_stale out_same out_none
+  : > "${exe}"
+  disk_inode="$(/usr/bin/stat -f '%i' "${exe}")"
+  cat > "${fixture}/launchctl" <<'MOCK'
+#!/bin/zsh
+print -r -- "$*" >> "${JUMP_TEST_KICK}"
+MOCK
+  zf_chmod 700 "${fixture}/launchctl"
+  # shellcheck disable=SC1090,SC1091,SC2034,SC2329
+  out_stale=$(set +e; eval "${_JUMP_BODY[bin/jump-user]}"; export JUMP_TEST_KICK="${kick}"; LOG_FILE="${fixture}/rs.log"; logger() { :; }
+    : > "${kick}"; restart_stale_secretagent "${exe}" "$(( disk_inode + 1 ))" "${fixture}/launchctl"; print -r -- "rc=$? $(<"${kick}")")
+  # shellcheck disable=SC1090,SC1091,SC2034,SC2329
+  out_same=$(set +e; eval "${_JUMP_BODY[bin/jump-user]}"; export JUMP_TEST_KICK="${kick}"; LOG_FILE="${fixture}/rs.log"; logger() { :; }
+    : > "${kick}"; restart_stale_secretagent "${exe}" "${disk_inode}" "${fixture}/launchctl"; print -r -- "rc=$? $(<"${kick}")")
+  # shellcheck disable=SC1090,SC1091,SC2034,SC2329
+  out_none=$(set +e; eval "${_JUMP_BODY[bin/jump-user]}"; export JUMP_TEST_KICK="${kick}"; LOG_FILE="${fixture}/rs.log"; logger() { :; }
+    : > "${kick}"; restart_stale_secretagent "${fixture}/absent" 1 "${fixture}/launchctl"; print -r -- "rc=$? $(<"${kick}")")
+  if [[ "${out_stale}" == "rc=0 kickstart -k gui/${UID}/com.maxgoedjen.Secretive.SecretAgent" ]]; then
+    _pass "jump-user: a SecretAgent running from a replaced executable is kickstarted"
+  else
+    _fail "jump-user: stale SecretAgent not kickstarted: '${out_stale}'"
+  fi
+  if [[ "${out_same}" == "rc=0 " && "${out_none}" == "rc=0 " ]]; then
+    _pass "jump-user: a current or absent SecretAgent is left alone"
+  else
+    _fail "jump-user: SecretAgent touched when current ('${out_same}') or absent ('${out_none}')"
+  fi
   zf_rm -rf "${fixture}"
 
   # 4. Static half, needs nothing installed: no launchd-invoked program sits
