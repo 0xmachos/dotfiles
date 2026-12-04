@@ -221,6 +221,11 @@ function _mp_visibility_expect {
 function run_message_policy {
   _section "public-repo message policy: repo-visibility, commit-msg, pre-push layers 3+4"
 
+  # Fixture keys are files. ssh-keygen -Y sign still asks the agent in
+  # SSH_AUTH_SOCK first, so a hung agent hangs every signed commit here.
+  # An empty value means "no agent". local -x restores it at return.
+  local -x SSH_AUTH_SOCK=''
+
   local sb repo long_body w
   sb="$(mktemp -d "${TMPDIR:-/tmp}/message-policy.XXXXXX")"
   typeset -g MP_PATTERNS="${sb}/patterns" MP_MSGFILE="${sb}/commit-msg.txt"
