@@ -219,40 +219,94 @@ function run_session_host_context {
   sid="${seg}${seg}-${seg}-${seg}-${seg}-${seg}${seg}${seg}"
   print -r -- 'pretool-prefilter' > "${guards_dir}/guards-${sid}"
   _shc_run '{"source":"startup","session_id":"'"${sid}"'"}' "${base[@]}" \
-    "SESSION_HOST_CONTEXT_GUARDS_DIR=${guards_dir}" 'SESSION_HOST_CONTEXT_GUARDS_WAIT_DS=0'
+    "SESSION_HOST_CONTEXT_GUARDS_DIR=${guards_dir}"
   if [[ "${rc}" -eq 0 && "${out}" == 'Host: testhost-mixed · Guards: pretool-prefilter on' ]]; then
     _pass "guards: a fresh marker reports pretool-prefilter on"
   else
     _fail "guards: a fresh marker should report on, got: ${out}"
   fi
 
-  # 10. A marker older than 90 s counts as missing, and startup reports OFF.
+  # 10. A marker older than 90 s counts as missing: compact reports OFF, and
+  # startup omits the segment (the first prompt reports it).
   /usr/bin/touch -t 202001010000 "${guards_dir}/guards-${sid}"
-  _shc_run '{"source":"startup","session_id":"'"${sid}"'"}' "${base[@]}" \
-    "SESSION_HOST_CONTEXT_GUARDS_DIR=${guards_dir}" 'SESSION_HOST_CONTEXT_GUARDS_WAIT_DS=0'
+  _shc_run '{"source":"compact","session_id":"'"${sid}"'"}' "${base[@]}" \
+    "SESSION_HOST_CONTEXT_GUARDS_DIR=${guards_dir}"
   if [[ "${rc}" -eq 0 && "${out}" == 'Host: testhost-mixed · Guards: OFF, '* ]]; then
-    _pass "guards: a stale marker at startup reports OFF"
+    _pass "guards: a stale marker at compact reports OFF"
   else
-    _fail "guards: a stale marker at startup should report OFF, got: ${out}"
+    _fail "guards: a stale marker at compact should report OFF, got: ${out}"
+  fi
+  _shc_run '{"source":"startup","session_id":"'"${sid}"'"}' "${base[@]}" \
+    "SESSION_HOST_CONTEXT_GUARDS_DIR=${guards_dir}"
+  if [[ "${rc}" -eq 0 && "${out}" == 'Host: testhost-mixed' ]]; then
+    _pass "guards: a stale marker at startup omits the segment"
+  else
+    _fail "guards: a stale marker at startup should omit the segment, got: ${out}"
   fi
 
-  # 11. No marker: startup reports OFF, clear omits the segment, and a marker
-  # for a different session does not count.
+  # 11. No marker for this session (a marker for another one does not count):
+  # clear omits the segment, and the first prompt reports OFF.
   /bin/rm -f "${guards_dir}/guards-${sid}"
   print -r -- 'pretool-prefilter' > "${guards_dir}/guards-${sid/0a1b/ffff}"
-  _shc_run '{"source":"startup","session_id":"'"${sid}"'"}' "${base[@]}" \
-    "SESSION_HOST_CONTEXT_GUARDS_DIR=${guards_dir}" 'SESSION_HOST_CONTEXT_GUARDS_WAIT_DS=1'
-  if [[ "${rc}" -eq 0 && "${out}" == 'Host: testhost-mixed · Guards: OFF, '* ]]; then
-    _pass "guards: no marker for this session at startup reports OFF"
-  else
-    _fail "guards: no marker at startup should report OFF, got: ${out}"
-  fi
   _shc_run '{"source":"clear","session_id":"'"${sid}"'"}' "${base[@]}" \
-    "SESSION_HOST_CONTEXT_GUARDS_DIR=${guards_dir}" 'SESSION_HOST_CONTEXT_GUARDS_WAIT_DS=0'
+    "SESSION_HOST_CONTEXT_GUARDS_DIR=${guards_dir}"
   if [[ "${rc}" -eq 0 && "${out}" == 'Host: testhost-mixed' ]]; then
     _pass "guards: no marker after clear omits the segment"
   else
     _fail "guards: no marker after clear should omit the segment, got: ${out}"
+  fi
+  # The prompt cases below stand for a startup session: no clear stamp.
+  /bin/rm -f "${guards_dir}/guards-clear-${sid}"
+  local prompt_payload='{"session_id":"'"${sid}"'","hook_event_name":"UserPromptSubmit","prompt":"hi"}'
+  _shc_run "${prompt_payload}" "${base[@]}" \
+    "SESSION_HOST_CONTEXT_GUARDS_DIR=${guards_dir}" 'SESSION_HOST_CONTEXT_PROMPT_WAIT_DS=1'
+  if [[ "${rc}" -eq 0 && "${out}" == 'Guards: OFF, pretool-prefilter wrote no marker for this session, '* ]]; then
+    _pass "guards: no marker at the first prompt reports OFF alone"
+  else
+    _fail "guards: no marker at the first prompt should report OFF alone, got: ${out}"
+  fi
+
+  _shc_run "${prompt_payload}" "${base[@]}" \
+    "SESSION_HOST_CONTEXT_GUARDS_DIR=${guards_dir}" 'SESSION_HOST_CONTEXT_PROMPT_WAIT_DS=0'
+  if [[ "${rc}" -eq 0 && "${out}" == 'Guards: OFF, '* && ! -e "${guards_dir}/guards-told-${sid}" ]]; then
+    _pass "guards: OFF repeats at the next prompt and records nothing"
+  else
+    _fail "guards: OFF should repeat at the next prompt and record nothing, got: ${out}"
+  fi
+
+  # 12. After /clear with no marker, the first prompt prints no OFF.
+  local csid="${sid/0a1b/0c1d}"
+  _shc_run '{"source":"clear","session_id":"'"${csid}"'"}' "${base[@]}" \
+    "SESSION_HOST_CONTEXT_GUARDS_DIR=${guards_dir}"
+  _shc_run '{"session_id":"'"${csid}"'","hook_event_name":"UserPromptSubmit","prompt":"hi"}' "${base[@]}" \
+    "SESSION_HOST_CONTEXT_GUARDS_DIR=${guards_dir}" 'SESSION_HOST_CONTEXT_PROMPT_WAIT_DS=0'
+  if [[ "${rc}" -eq 0 && -z "${out}" && -e "${guards_dir}/guards-clear-${csid}" ]]; then
+    _pass "guards: the first prompt after clear with no marker prints nothing"
+  else
+    _fail "guards: the first prompt after clear with no marker should print nothing, got: ${out}"
+  fi
+
+  # 13. The first prompt with a fresh marker reports on, once per session id.
+  /bin/rm -f "${guards_dir}/guards-told-${sid}"
+  print -r -- 'pretool-prefilter' > "${guards_dir}/guards-${sid}"
+  _shc_run "${prompt_payload}" "${base[@]}" "SESSION_HOST_CONTEXT_GUARDS_DIR=${guards_dir}"
+  if [[ "${rc}" -eq 0 && "${out}" == 'Guards: pretool-prefilter on' && -f "${guards_dir}/guards-told-${sid}" ]]; then
+    _pass "guards: a fresh marker at the first prompt reports on and records it"
+  else
+    _fail "guards: a fresh marker at the first prompt should report on and record it, got: ${out}"
+  fi
+  _shc_run "${prompt_payload}" "${base[@]}" "SESSION_HOST_CONTEXT_GUARDS_DIR=${guards_dir}"
+  if [[ "${rc}" -eq 0 && -z "${out}" ]]; then
+    _pass "guards: a later prompt prints nothing"
+  else
+    _fail "guards: a later prompt should print nothing, got: ${out}"
+  fi
+  _shc_run '{"hook_event_name":"UserPromptSubmit","prompt":"hi"}' "${base[@]}" \
+    "SESSION_HOST_CONTEXT_GUARDS_DIR=${guards_dir}"
+  if [[ "${rc}" -eq 0 && -z "${out}" ]]; then
+    _pass "guards: a prompt payload with no session id prints nothing"
+  else
+    _fail "guards: a prompt payload with no session id should print nothing, got: ${out}"
   fi
   /bin/rm -rf "${guards_dir}"
 
